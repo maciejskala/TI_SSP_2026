@@ -18,6 +18,8 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "to
 # (label, s1 port, s2 port) - keep in sync with UPLINKS in topo.py
 UPLINK_A = ("uplink A  —  20 Mb/s, 10 ms one way", 5, 1)
 UPLINK_B = ("uplink B  —  5 Mb/s, 2 ms one way", 6, 2)
+UPLINK_C = ("uplink C  —  10 Mb/s, 30 ms ± 5 ms one way", 7, 3)
+S1_EXT_PORT, S2_SRV_PORT, S2_GW_PORT = 8, 4, 5
 
 _available = {f.name for f in font_manager.fontManager.ttflist}
 plt.rcParams["font.family"] = next(
@@ -27,7 +29,7 @@ C_HOST = "#E8F1FB"; C_HOST_E = "#4A78B5"
 C_SW = "#FDECC8"; C_SW_E = "#C77F17"
 C_SRV = "#EFE6F7"; C_SRV_E = "#7B4FA6"
 C_OPT = "#FAFAFA"; C_OPT_E = "#7A7A7A"
-C_A = "#1F6FB2"; C_B = "#D9822B"
+C_A = "#257de0"; C_B = "#f47230"; C_C = "#00b894"   # same as in traffic/plot.py
 C_LINK = "#6B6B6B"; C_TXT = "#222222"; C_NOTE = "#555555"
 DASH = (0, (4, 3))
 
@@ -52,26 +54,22 @@ def port(ax, x, y, text, **kwargs):
 
 
 def uplinks(ax, s1, s2):
-    """Two parallel uplinks A (top) and B (bottom) between s1 and s2."""
-    x1, x2 = s1[0] + 0.55, s2[0] - 0.55
-    ya, yb = s1[1] + 0.42, s1[1] - 0.42
-    link(ax, (s1[0], s1[1] + 0.25), (x1, ya))
-    link(ax, (s1[0], s1[1] - 0.25), (x1, yb))
-    link(ax, (x2, ya), (s2[0], s2[1] + 0.25))
-    link(ax, (x2, yb), (s2[0], s2[1] - 0.25))
-    link(ax, (x1, ya), (x2, ya), color=C_A, lw=3.2)
-    link(ax, (x1, yb), (x2, yb), color=C_B, lw=3.2)
+    """Three parallel uplinks between s1 and s2: A (top), B (middle), C (bottom)."""
+    x1, x2 = s1[0] + 0.6, s2[0] - 0.6
     xm = (x1 + x2) / 2
     label_bg = dict(fc="white", ec="none", pad=2.0)   # hides the dashed control lines behind
-    ax.text(xm, ya + 0.17, UPLINK_A[0], ha="center", va="bottom",
-            fontsize=9, color=C_A, fontweight="bold", bbox=label_bg, zorder=5)
-    ax.text(xm, yb - 0.17, UPLINK_B[0], ha="center", va="top",
-            fontsize=9, color=C_B, fontweight="bold", bbox=label_bg, zorder=5)
-    port(ax, x1 + 0.06, ya - 0.07, "port %d" % UPLINK_A[1], ha="left", va="top")
-    port(ax, x2 - 0.06, ya - 0.07, "port %d" % UPLINK_A[2], ha="right", va="top")
-    port(ax, x1 + 0.06, yb + 0.07, "port %d" % UPLINK_B[1], ha="left", va="bottom")
-    port(ax, x2 - 0.06, yb + 0.07, "port %d" % UPLINK_B[2], ha="right", va="bottom")
-    ax.text(xm, s1[1], "htb + netem, both directions", ha="center", va="center",
+    for (label, p1, p2), colour, dy in ((UPLINK_A, C_A, 0.62), (UPLINK_B, C_B, 0.0),
+                                        (UPLINK_C, C_C, -0.62)):
+        y = s1[1] + dy
+        link(ax, (s1[0], s1[1] + 0.4 * dy), (x1, y))
+        link(ax, (x2, y), (s2[0], s2[1] + 0.4 * dy))
+        link(ax, (x1, y), (x2, y), color=colour, lw=3.2)
+        # The label is dark text; the coloured line under it carries the identity.
+        ax.text(xm, y + 0.09, label, ha="center", va="bottom", fontsize=9, color=C_TXT,
+                fontweight="bold", bbox=label_bg, zorder=5)
+        port(ax, x1 + 0.06, y - 0.07, "port %d" % p1, ha="left", va="top")
+        port(ax, x2 - 0.06, y - 0.07, "port %d" % p2, ha="right", va="top")
+    ax.text(xm, s1[1] - 0.95, "htb + netem, both directions", ha="center", va="center",
             fontsize=7.5, color="#777", style="italic")
 
 
@@ -95,13 +93,13 @@ for i, (x, y, name) in enumerate(hosts, start=1):
     box(ax, x, y, name, sub="10.0.0.%d" % i, w=0.95)
 box(ax, *EXT, "ext", sub="real device", fc=C_OPT, ec=C_OPT_E, w=0.95, ls=DASH)
 port(ax, S1[0] - 1.1, S1[1], "ports 1–4", ha="center", va="center")
-port(ax, S1[0] - 0.72, S1[1] - 0.62, "port 7", ha="left", va="top")
+port(ax, S1[0] - 0.72, S1[1] - 0.62, "port %d" % S1_EXT_PORT, ha="left", va="top")
 
 link(ax, S2, SRV)
 link(ax, S2, GW, ls=DASH)
 link(ax, GW, NET, ls=DASH)
-port(ax, S2[0] + 0.56, S2[1] + 0.44, "port 3", ha="left", va="bottom")
-port(ax, S2[0] + 0.56, S2[1] - 0.48, "port 4", ha="left", va="top")
+port(ax, S2[0] + 0.56, S2[1] + 0.44, "port %d" % S2_SRV_PORT, ha="left", va="bottom")
+port(ax, S2[0] + 0.56, S2[1] - 0.48, "port %d" % S2_GW_PORT, ha="left", va="top")
 uplinks(ax, S1, S2)
 box(ax, *S1, "s1", sub="edge switch", fc=C_SW, ec=C_SW_E)
 box(ax, *S2, "s2", sub="never floods", fc=C_SW, ec=C_SW_E)
@@ -112,7 +110,7 @@ box(ax, *NET, "Internet", fc=C_OPT, ec=C_OPT_E, w=0.95, h=0.5, ls=DASH)
 controller(ax, 5.1, 1.75, [S1, S2])
 
 ax.text(0.1, -2.6, "h1–h4, srv and gw share one subnet, 10.0.0.0/24 — no routing. "
-        "s1 picks the uplink per flow; s2 never floods, which breaks the s1–s2 loop.",
+        "s1 picks the uplink per flow; s2 never floods, which breaks the s1–s2 loops.",
         fontsize=8.5, color=C_NOTE, va="top")
 ax.text(0.1, -2.9, "Dashed parts are optional: gw (--internet) is a NAT gateway to the real Internet, "
         "ext (--attach) is a real device plugged into s1.",
@@ -120,7 +118,7 @@ ax.text(0.1, -2.9, "Dashed parts are optional: gw (--internet) is a NAT gateway 
 
 ax.set_xlim(-0.1, 11.3); ax.set_ylim(-3.2, 2.4)
 ax.set_aspect("equal"); ax.axis("off")
-ax.set_title("Topology — multi-homed site with two uplinks", fontsize=13,
+ax.set_title("Topology — multi-homed site with three uplinks", fontsize=13,
              fontweight="bold", loc="left", pad=10, color=C_TXT)
 fig.tight_layout()
 os.makedirs(os.path.dirname(OUT), exist_ok=True)

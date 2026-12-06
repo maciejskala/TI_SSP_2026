@@ -1,0 +1,21 @@
+{
+  "name": "mixed",
+  "description": "Two minutes of mixed traffic from all four hosts to srv, each host with its own rhythm, while uplinks degrade and fail. The reference scenario for comparing static rules with the controller.",
+  "duration": 120,
+  "seed": 1,
+  "flows": [
+    {"name": "voice-h1", "type": "voice", "src": "h1"},
+    {"name": "video-h2", "type": "video", "src": "h2", "start": 5, "on": 20, "off": 10},
+    {"name": "bulk-h3", "type": "bulk", "src": "h3", "start": 10, "on": 15, "off": 15, "random": true},
+    {"name": "web-h4", "type": "web", "src": "h4", "bytes": 500000, "interval": 4, "random": true},
+    {"name": "bulk-h4", "type": "bulk", "src": "h4", "start": 60, "stop": 75}
+  ],
+  "events": [
+    {"at": 30, "do": "degrade", "uplink": "B", "delay": "80ms", "loss": 3},
+    {"at": 50, "do": "restore", "uplink": "B"},
+    {"at": 70, "do": "degrade", "uplink": "A", "delay": "100ms", "loss": 5},
+    {"at": 85, "do": "restore", "uplink": "A"},
+    {"at": 95, "do": "fail", "uplink": "A"},
+    {"at": 110, "do": "recover", "uplink": "A"}
+  ]
+}

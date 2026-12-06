@@ -1,0 +1,16 @@
+{
+  "name": "smoke",
+  "description": "20-second check of the generator itself: one flow of every type and one degradation of uplink A.",
+  "duration": 20,
+  "seed": 1,
+  "flows": [
+    {"type": "voice", "src": "h1"},
+    {"type": "video", "src": "h2", "start": 2, "stop": 18},
+    {"type": "bulk", "src": "h3", "start": 1, "on": 5, "off": 3},
+    {"type": "web", "src": "h4", "bytes": 200000, "interval": 2}
+  ],
+  "events": [
+    {"at": 8, "do": "degrade", "uplink": "A", "delay": "60ms", "loss": 2},
+    {"at": 14, "do": "restore", "uplink": "A"}
+  ]
+}

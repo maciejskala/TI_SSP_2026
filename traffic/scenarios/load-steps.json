@@ -1,0 +1,13 @@
+{
+  "name": "load-steps",
+  "description": "Constant-rate UDP flows that start and stop one after another, so the offered load climbs in steps (2, 6, 12, 18 Mb/s) and comes back down. On uplink A that is, with packet headers, 10, 31, 62 and 93 % of capacity: it crosses WarnTh (50 %) and CongTh (80 %) on the way up and on the way down. No uplink events.",
+  "duration": 90,
+  "seed": 1,
+  "flows": [
+    {"name": "step-h1", "type": "video", "src": "h1", "rate_kbps": 2000},
+    {"name": "step-h2", "type": "video", "src": "h2", "rate_kbps": 4000, "start": 15, "stop": 75},
+    {"name": "step-h3", "type": "video", "src": "h3", "rate_kbps": 6000, "start": 30, "stop": 60},
+    {"name": "step-h4", "type": "video", "src": "h4", "rate_kbps": 6000, "start": 40, "stop": 50}
+  ],
+  "events": []
+}

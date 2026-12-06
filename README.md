@@ -7,7 +7,7 @@ Emulation: **Mininet** with Open vSwitch
 
 ## 1. Goal
 
-Design and implement a reactive controller application for a multi-homed site: a local network connected to the outside world through two uplinks with different characteristics (bandwidth, latency, loss). The controller continuously measures the quality of both uplinks and dynamically decides which uplink each new flow should use. When an uplink degrades or fails, affected traffic is migrated to the other uplink; when it recovers, traffic is rebalanced.
+Design and implement a reactive controller application for a multi-homed site: a local network connected to the outside world through three uplinks with different characteristics (bandwidth, latency, jitter, loss). The controller continuously measures the quality of all uplinks and dynamically decides which uplink each new flow should use. When an uplink degrades or fails, affected traffic is migrated to another uplink; when it recovers, traffic is rebalanced.
 
 The project falls under the course topic *dynamic routing depending on link load / packet loss / delay*. It also covers *dynamic traffic measurements*: the measurement frequency changes with the load of the links.
 
@@ -15,7 +15,7 @@ The project falls under the course topic *dynamic routing depending on link load
 
 ### In scope
 
-- Two uplinks (A and B) from a single edge switch towards a common "Internet" endpoint, emulated as two separate paths in Mininet with distinct `TCLink` parameters.
+- Three uplinks (A, B and C) from a single edge switch towards a common "Internet" endpoint, emulated as three separate paths in Mininet with distinct `TCLink` parameters.
 - Active quality measurement of each uplink performed by the controller itself (probe packets injected with `packet_out` at one end of an uplink and captured with `packet_in` at the other), yielding delay, jitter and packet loss per uplink and direction.
 - Passive load measurement via periodic OpenFlow port and flow statistics requests.
 - Measurement intervals that adapt to the state of each uplink: probing and polling speed up when an uplink is loaded or suspect and slow down when it is stable.
@@ -29,18 +29,18 @@ The project falls under the course topic *dynamic routing depending on link load
 
 ### Out of scope
 
-- NAT or per-uplink public addressing. Both uplinks lead to the same destination network, so flows keep their addresses when migrated and TCP sessions survive the switch. The limitations of migrating stateful sessions across NAT-ed ISP uplinks are discussed in the documentation but not implemented. The optional Internet gateway of Section 3.6 does NAT behind `s2`, after the two uplinks have merged, so it does not change this.
+- NAT or per-uplink public addressing. Both uplinks lead to the same destination network, so flows keep their addresses when migrated and TCP sessions survive the switch. The limitations of migrating stateful sessions across NAT-ed ISP uplinks are discussed in the documentation but not implemented. The optional Internet gateway of Section 3.6 does NAT behind `s2`, after the uplinks have merged, so it does not change this.
 - Multi-switch topology discovery, Dijkstra-style path computation and loop handling. The topology is fixed and known to the application.
 - MPLS-based flow aggregation from [9]. It reduces the number of entries in core switches; this network has a single decision point and no core.
 - Deep packet inspection. Classification uses L3/L4 header fields only.
-- Spanning-tree or any other generic loop-prevention mechanism; the `s1`–`s2` loop is handled by design (Section 3.3).
+- Spanning-tree or any other generic loop-prevention mechanism; the `s1`–`s2` loops are handled by design (Section 3.3).
 - Elephant-flow detection — a possible extension if time permits (see Section 8).
 
 ### Course requirements this design satisfies
 
 - **Reactive control** — every decision is triggered by a network event: a new flow (`packet_in`), a statistics report, a probe result, or a port/link state change. The measurement rate itself follows the state of the uplinks (Section 4).
 - **Integral controller module** — the application is a Ryu/OS-Ken `RyuApp`, not an external script using a REST API. The dashboard only reads the application's internal state.
-- **Real-time demonstration** on a running virtual network with traffic generators (Section 7).
+- **Real-time demonstration** on a running virtual network with generated traffic (Section 7).
 
 ## 3. Topology
 
@@ -53,11 +53,11 @@ One topology is used for development and for the final demonstration. It is defi
 | Node | Role | Address | Attached to |
 |------|------|---------|-------------|
 | `h1`–`h4` | LAN hosts, traffic sources | `10.0.0.1`–`10.0.0.4/24`, MAC `00:00:00:00:00:01`–`:04` | `s1` ports 1–4 |
-| `s1` | edge switch, DPID 1. The uplink of every flow is chosen here. | — | ports 1–4 LAN, port 5 uplink A, port 6 uplink B, port 7 external device (optional) |
-| `s2` | switch at the far end of the uplinks, DPID 2. It never floods and sends return traffic over the uplink chosen at `s1`, see Section 3.3. | — | port 1 uplink A, port 2 uplink B, port 3 `srv`, port 4 `gw` (optional) |
-| `srv` | test server: the simulated services used for measurements (`iperf3`, HTTP) | `10.0.0.100/24`, MAC `00:00:00:00:01:00` | `s2` port 3 |
-| `gw` | optional (`--internet`): NAT gateway to the real Internet and default route of `h1`–`h4`, see Section 3.6 | `10.0.0.254/24`, MAC `00:00:00:00:02:00` | `s2` port 4 |
-| external device | optional (`--attach`): a real device or VM plugged into the LAN, see Section 3.6 | a free address in `10.0.0.0/24` | `s1` port 7 |
+| `s1` | edge switch, DPID 1. The uplink of every flow is chosen here. | — | ports 1–4 LAN, port 5 uplink A, port 6 uplink B, port 7 uplink C, port 8 external device (optional) |
+| `s2` | switch at the far end of the uplinks, DPID 2. It never floods and sends return traffic over the uplink chosen at `s1`, see Section 3.3. | — | port 1 uplink A, port 2 uplink B, port 3 uplink C, port 4 `srv`, port 5 `gw` (optional) |
+| `srv` | test server: the destination of the generated traffic (Section 7.1) | `10.0.0.100/24`, MAC `00:00:00:00:01:00` | `s2` port 4 |
+| `gw` | optional (`--internet`): NAT gateway to the real Internet and default route of `h1`–`h4`, see Section 3.6 | `10.0.0.254/24`, MAC `00:00:00:00:02:00` | `s2` port 5 |
+| external device | optional (`--attach`): a real device or VM plugged into the LAN, see Section 3.6 | a free address in `10.0.0.0/24` | `s1` port 8 |
 
 All hosts, `srv` and `gw` are in one subnet, `10.0.0.0/24`; no routing is involved. Both switches are Open vSwitch bridges speaking OpenFlow 1.3 to a remote controller at `127.0.0.1:6653`, with fail-mode `secure`: they forward nothing until the controller installs rules.
 
@@ -65,17 +65,20 @@ All hosts, `srv` and `gw` are in one subnet, `10.0.0.0/24`; no routing is involv
 
 | Uplink | `s1` port | `s2` port | Bandwidth | Delay (one way) | RTT | Loss | Queue |
 |--------|-----------|-----------|-----------|-----------------|-----|------|-------|
-| A — high bandwidth, higher latency | 5 (`s1-eth5`) | 1 (`s2-eth1`) | 20 Mb/s | 10 ms | ≈ 20 ms | 0 % | 100 packets |
+| A — high bandwidth, medium latency | 5 (`s1-eth5`) | 1 (`s2-eth1`) | 20 Mb/s | 10 ms | ≈ 20 ms | 0 % | 100 packets |
 | B — low bandwidth, low latency | 6 (`s1-eth6`) | 2 (`s2-eth2`) | 5 Mb/s | 2 ms | ≈ 4 ms | 0 % | 100 packets |
+| C — medium bandwidth, high and unsteady latency | 7 (`s1-eth7`) | 3 (`s2-eth3`) | 10 Mb/s | 30 ms ± 5 ms | ≈ 60 ms | 0 % | 100 packets |
 
-- Both uplinks are plain L2 paths to the same destination network. There is no NAT and no separate ISP router per uplink, so a flow keeps its addresses when it is migrated between uplinks.
-- Bandwidth is enforced with `htb`, delay and loss with `netem` (Mininet `TCLink`), in both directions. Access links (`h*`–`s1`, `s2`–`srv`) are not shaped, so the uplinks are the only bottleneck.
+- With three uplinks the choice is no longer "the other one". The order of preference depends on what the traffic needs: by latency it is B, A, C; by bandwidth it is A, C, B. So the second choice of a voice flow is not the second choice of a bulk transfer, and after a failure the controller has to decide between the two uplinks that remain.
+- Uplink C is the only one with jitter of its own: `netem` adds a random ±5 ms to every packet. Its delay readings are therefore noisy even when the uplink is idle, and packets sent closer together than the jitter can arrive out of order.
+- All uplinks are plain L2 paths to the same destination network. There is no NAT and no separate ISP router per uplink, so a flow keeps its addresses when it is migrated between uplinks.
+- Bandwidth is enforced with `htb`, delay, jitter and loss with `netem` (Mininet `TCLink`), in both directions. Access links (`h*`–`s1`, `s2`–`srv`) are not shaped, so the uplinks are the only bottleneck.
 - The values are a starting point and will be tuned so that a single bulk flow saturates uplink B but not uplink A.
-- Measured on the running topology (several runs under WSL2): RTT `h1`→`srv` 20–22 ms over A and 4.1–4.6 ms over B; TCP throughput 18.9 Mb/s over A and 4.4–4.8 Mb/s over B. Emulated delays read a few percent off under WSL2, which is why the bring-up check accepts a tolerance.
+- Measured on the running topology (several runs under WSL2): RTT `h1`→`srv` 20–22 ms over A, 4.1–4.6 ms over B and 59–61 ms over C; TCP throughput 18.9 Mb/s over A, 4.4–4.8 Mb/s over B and 9.2 Mb/s over C. Emulated delays read a few percent off under WSL2, which is why the bring-up check accepts a tolerance.
 
 ### 3.3 Loop handling
 
-Two parallel links between `s1` and `s2` form an L2 loop. To avoid broadcast storms:
+Three parallel links between `s1` and `s2` form L2 loops. To avoid broadcast storms:
 
 - `s2` never floods. Its default rules, installed by the controller at connection time, deliver frames arriving from an uplink to `srv` (or `gw`) by destination MAC, and send frames from `srv` or `gw` towards the LAN over the uplink currently designated as *primary* (updated on failover). Nothing is ever passed from one uplink to the other.
 - `s1` sends broadcast frames (ARP) towards the far side on the primary uplink only; towards the LAN side it floods normally. A broadcast arriving from an uplink is never sent back to an uplink.
@@ -83,7 +86,7 @@ Two parallel links between `s1` and `s2` form an L2 loop. To avoid broadcast sto
 
 **Return traffic.** The uplink of a flow is chosen at `s1`, but the packets coming back are put on an uplink by `s2`. For every flow the controller therefore installs a matching rule on `s2` that sends the return direction over the same uplink, and changes both rules together when the flow is migrated. Without it, return traffic — most of the volume of a download or a video call — would always take the primary uplink, whatever was decided at `s1`. On a real multi-homed site the return path follows the address the flow left with; `s2` reproduces that in this single-subnet emulation.
 
-For the same reason a generic learning switch (for example Ryu's `simple_switch_13`) must not be attached to this topology: it floods ARP on both uplinks and the network melts within seconds.
+For the same reason a generic learning switch (for example Ryu's `simple_switch_13`) must not be attached to this topology: it floods ARP on all uplinks and the network melts within seconds.
 
 ### 3.4 Running the topology
 
@@ -97,7 +100,7 @@ sudo python3 topology/topo.py             # Mininet CLI, switches connect to the
 
 `--test` and `--static` install static OpenFlow rules with `ovs-ofctl` that pin all traffic to one uplink (the rules of Section 3.3 plus destination-MAC forwarding on `s1`). They exist only to show that the topology comes up and the links have the declared parameters, before the controller application is written. They do not react to anything; uplink selection remains the job of the controller.
 
-`--test` checks, for each uplink in turn: `pingall` between all hosts and `srv`, the RTT against the configured delay, and the TCP throughput against the configured bandwidth. It then degrades and restores uplink B at runtime and takes uplink B down and up again:
+`--test` checks, for each uplink in turn: `pingall` between all hosts and `srv`, the RTT against the configured delay (the median of ten pings), and the TCP throughput against the configured bandwidth. It then degrades and restores uplink B at runtime, and takes down first uplink B and then uplink A, moving the traffic to a remaining uplink each time:
 
 ```
 *** Bring-up check (static rules, no controller)
@@ -105,14 +108,18 @@ sudo python3 topology/topo.py             # Mininet CLI, switches connect to the
   [ OK ] uplink A: h1 -> srv RTT 20.2 ms, loss 0% (expected about 20 ms)
   [ OK ] uplink A: h1 -> srv TCP throughput 18.9 Mb/s (configured 20 Mb/s)
   [ OK ] uplink B: pingall between h1, h2, h3, h4, srv, 0% loss
-  [ OK ] uplink B: h1 -> srv RTT 4.1 ms, loss 0% (expected about 4 ms)
+  [ OK ] uplink B: h1 -> srv RTT 4.2 ms, loss 0% (expected about 4 ms)
   [ OK ] uplink B: h1 -> srv TCP throughput 4.4 Mb/s (configured 5 Mb/s)
-  [ OK ] uplink B degraded to 50 ms: h1 -> srv RTT 100.2 ms, loss 0% (expected about 100 ms)
-  [ OK ] uplink B restored: h1 -> srv RTT 4.2 ms, loss 0% (expected about 4 ms)
+  [ OK ] uplink C: pingall between h1, h2, h3, h4, srv, 0% loss
+  [ OK ] uplink C: h1 -> srv RTT 59.1 ms, loss 0% (expected about 60 ms)
+  [ OK ] uplink C: h1 -> srv TCP throughput 9.2 Mb/s (configured 10 Mb/s)
+  [ OK ] uplink B degraded to 50 ms: h1 -> srv RTT 100.0 ms, loss 0% (expected about 100 ms)
+  [ OK ] uplink B restored: h1 -> srv RTT 4.1 ms, loss 0% (expected about 4 ms)
   [ OK ] uplink B down: traffic pinned to B is lost (100% loss)
   [ OK ] uplink B down: traffic moved to A gets through (0% loss)
-  [ OK ] uplink B recovered
-*** RESULT: PASS (11/11 checks passed)
+  [ OK ] uplinks A and B down: traffic moved to C gets through (0% loss)
+  [ OK ] uplinks A and B recovered
+*** RESULT: PASS (15/15 checks passed)
 ```
 
 Without `--static` and without a running controller the hosts cannot reach each other. That is expected (fail-mode `secure`), not a fault of the topology.
@@ -125,12 +132,15 @@ The Mininet CLI started by `topo.py` has extra commands that emulate degradation
 
 | Command | Effect |
 |---------|--------|
-| `uplinks` | show current parameters and state of both uplinks |
-| `degrade A\|B [delay=80ms] [loss=3] [bw=2] [jitter=5ms] [queue=100]` | change the quality of an uplink in both directions (loss in %, bandwidth in Mb/s) |
-| `restore A\|B\|all` | back to the default parameters |
-| `fail A\|B` | bring the uplink down on both ends; the switches report port down to the controller |
-| `recover A\|B` | bring the uplink back up |
-| `uplink A\|B` | `--static` only: pin all traffic to the given uplink |
+| `uplinks` | show current parameters and state of all uplinks |
+| `degrade A\|B\|C [delay=80ms] [loss=3] [bw=2] [jitter=5ms] [queue=100]` | change the quality of an uplink in both directions (loss in %, bandwidth in Mb/s) |
+| `restore A\|B\|C\|all` | back to the default parameters |
+| `fail A\|B\|C` | bring the uplink down on both ends; the switches report port down to the controller |
+| `recover A\|B\|C` | bring the uplink back up |
+| `uplink A\|B\|C` | `--static` only: pin all traffic to the given uplink |
+| `scenario FILE`, `scenario status\|wait\|stop` | run generated traffic in the background, see Section 7.1 |
+
+`degrade` and `restore` change the shaping in place (`tc ... change`). Mininet's own way of changing link parameters deletes the queue and builds it again, which drops every packet waiting in it: a burst of loss that was never asked for. Measured with the generator of Section 7.1 on an 8 Mb/s flow: 8 to 34 packets lost per change of delay or rate before, none after.
 
 ### 3.6 Optional: real Internet and an external device
 
@@ -142,21 +152,22 @@ sudo python3 topology/topo.py --internet --attach eth1    # and plug interface e
 sudo python3 topology/topo.py --internet --test           # bring-up check including the Internet path
 ```
 
-**`--internet`** adds `gw` on port 4 of `s2`. It is a NAT gateway (Mininet's `NAT` node: iptables masquerading through the machine Mininet runs on). `h1`–`h4` get `10.0.0.254` as their default route and a DNS server (`--dns`, default `1.1.1.1`), so a LAN host reaches the real Internet over whichever uplink its traffic is put on. The NAT sits behind `s2`, after the two uplinks have merged, so a flow still keeps its addresses when it changes uplink. With `--test` the check also covers this path:
+**`--internet`** adds `gw` on port 5 of `s2`. It is a NAT gateway (Mininet's `NAT` node: iptables masquerading through the machine Mininet runs on). `h1`–`h4` get `10.0.0.254` as their default route and a DNS server (`--dns`, default `1.1.1.1`), so a LAN host reaches the real Internet over whichever uplink its traffic is put on. The NAT sits behind `s2`, after the uplinks have merged, so a flow still keeps its addresses when it changes uplink. With `--test` the check also covers this path:
 
 ```
-  [ OK ] Internet over uplink A: h1 -> 1.1.1.1 RTT 43.3 ms, loss 0%
-  [ OK ] Internet over uplink B: h1 -> 1.1.1.1 RTT 25.3 ms, loss 0%
-  [ OK ] Internet traffic follows the pinned uplink: RTT over A minus RTT over B = 18.0 ms (expected about 16 ms)
-  [ OK ] DNS from h1 through 1.1.1.1: example.com -> 104.20.23.154
+  [ OK ] Internet over uplink A: h1 -> 1.1.1.1 RTT 35.7 ms, loss 0%
+  [ OK ] Internet over uplink B: h1 -> 1.1.1.1 RTT 19.1 ms, loss 0%
+  [ OK ] Internet over uplink C: h1 -> 1.1.1.1 RTT 78.7 ms, loss 0%
+  [ OK ] Internet traffic follows the pinned uplink: RTT over A minus RTT over B = 16.6 ms (expected about 16 ms)
+  [ OK ] DNS from h1 through 1.1.1.1: example.com -> 172.66.147.243
   [ OK ] HTTPS from h1: https://example.com -> HTTP 200
-*** RESULT: PASS (16/16 checks passed)
+*** RESULT: PASS (21/21 checks passed)
 ```
 
 A real application can then be put on the emulated uplinks in two ways:
 
 - **inside a LAN host** — a program started in `h1` from the Mininet CLI, for example a browser on a machine with a desktop, sends its traffic through `s1`;
-- **from a real device** — `--attach IFACE` makes an existing interface of the machine port 7 of `s1`. A laptop, phone or VM connected to that interface becomes a LAN client. It needs a static configuration: a free address in `10.0.0.0/24`, gateway `10.0.0.254` and a DNS server. No DHCP server is provided.
+- **from a real device** — `--attach IFACE` makes an existing interface of the machine port 8 of `s1`. A laptop, phone or VM connected to that interface becomes a LAN client. It needs a static configuration: a free address in `10.0.0.0/24`, gateway `10.0.0.254` and a DNS server. No DHCP server is provided.
 
 Things to know:
 
@@ -174,7 +185,7 @@ Ryu and OS-Ken have no ready-made link latency or loss measurement. The bundled 
 
 ![Measurement sequence](docs/measurement.png)
 
-The figure shows the three independent measurement loops. Steps 1–4 measure the control links, steps 5–10 the two directions of an uplink, and steps 11–14 collect counters; only steps 6 and 9 travel through the data plane.
+The figure shows the three independent measurement loops. Steps 1–4 measure the control links, steps 5–10 the two directions of one uplink (repeated for each of the three), and steps 11–14 collect counters; only steps 6 and 9 travel through the data plane.
 
 ### Control links
 
@@ -190,7 +201,7 @@ Probes are one-way, as in [6] and [19]: injected at one switch and collected at 
 
 The RTT of an uplink, used in Section 5, is the sum of its two one-way delays.
 
-**Accuracy of probing through the control channel.** This is the main risk of the measurement. [6] found that probes sent and collected with `packet_out` / `packet_in` gave 4.91 ms on average, with a 95 % confidence interval of 11.0 ms, on a path with 7 ms of configured delay, because a software switch schedules its control plane irregularly; probes that entered and left through the data plane gave 7.16 ± 0.10 ms. Our uplinks differ by about 16 ms of RTT, so the first task of the algorithm milestone is to measure this error on our own setup against `ping`. Three measures follow:
+**Accuracy of probing through the control channel.** This is the main risk of the measurement. [6] found that probes sent and collected with `packet_out` / `packet_in` gave 4.91 ms on average, with a 95 % confidence interval of 11.0 ms, on a path with 7 ms of configured delay, because a software switch schedules its control plane irregularly; probes that entered and left through the data plane gave 7.16 ± 0.10 ms. Our two closest uplinks, A and B, differ by about 16 ms of RTT, so the first task of the algorithm milestone is to measure this error on our own setup against `ping`. Three measures follow:
 
 - the control links are measured continuously and their smoothed round trip is subtracted. Subtracting a moving average, not a single paired sample, keeps the noise of the reference frame out of every delay sample;
 - a single sample never drives a decision: the weights use the smoothed delay, and the adaptive interval supplies more samples when readings are noisy;
@@ -267,10 +278,10 @@ With `a = b = 0` the bulk class reduces to the pure utilisation-driven weight of
 1. **New flow.** On `packet_in` the flow is classified by L3/L4 fields and 5-tuple rules with an `idle_timeout` are installed for both directions: on `s1` the forward direction points at the *preferred uplink* of its class, and on `s2` the return direction points at the same uplink (Section 3.3).
 2. **Recalculation on threshold crossing.** Metrics are updated with every measurement, but the preferred uplink of each class is recomputed only when a threshold is crossed in either direction — utilisation `WarnTh` / `CongTh`, the RTT or loss limit of a class, or an uplink state change. This is the trigger rule of [9] and keeps the number of recalculations low. A change takes effect only if the weight difference exceeds a margin `H` for `K` consecutive evaluations (hysteresis).
 3. **Flow stability.** A recalculation changes the uplink for new flows only. Existing flows stay where they are until they end, as in [9], so a recalculation never disturbs running sessions.
-4. **Failure or hard degradation.** When an uplink is declared down (port down, or probe loss above the hard threshold), all its flows are moved to the other uplink at once by modifying their output port on both switches (`OFPFC_MODIFY`), latency-sensitive flows first. A latency-sensitive flow is also moved when its uplink violates the hard RTT or loss limit of the class and the other uplink does not.
+4. **Failure or hard degradation.** When an uplink is declared down (port down, or probe loss above the hard threshold), all its flows are moved at once, each to the best remaining uplink of its class, by modifying their output port on both switches (`OFPFC_MODIFY`), latency-sensitive flows first. A latency-sensitive flow is also moved when its uplink violates the hard RTT or loss limit of the class and another uplink does not.
 5. **Recovery.** A failed uplink becomes eligible again after `M` consecutive good probe intervals. New flows may use it immediately; existing flows are rebalanced gradually, bulk flows first, only while their current uplink is above `CongTh` and the recovered one is below `WarnTh`.
 
-Points 4 and 5 are the only cases in which an existing flow is moved, and they go beyond [9]: that mechanism handles congestion in a network with many alternative paths, whereas a multi-homed site must also survive the loss of one of its two uplinks.
+Points 4 and 5 are the only cases in which an existing flow is moved, and they go beyond [9]: that mechanism handles congestion in a network with many alternative paths, whereas a multi-homed site must also survive the loss of an uplink.
 
 All thresholds and coefficients are configurable from a single YAML/JSON file.
 
@@ -278,7 +289,7 @@ All thresholds and coefficients are configurable from a single YAML/JSON file.
 
 A lightweight web page served by a small HTTP server that the application starts inside the controller process, refreshed every second from a JSON endpoint exposing the application's in-memory state. Ryu's `WSGIApplication` helper is not relied on: the OS-Ken releases we checked (2.11.2, 3.1.1, 5.0.0) no longer ship it. It shows:
 
-- both uplinks with current delay, jitter, loss and utilisation in each direction, and status (healthy / degraded / down),
+- every uplink with current delay, jitter, loss and utilisation in each direction, and status (healthy / degraded / down),
 - the round trip of the control link to each switch,
 - the measurement state and current probing interval of each uplink,
 - time-series charts of RTT and utilisation per uplink,
@@ -287,14 +298,90 @@ A lightweight web page served by a small HTTP server that the application starts
 
 The dashboard is read-only and contains no control logic.
 
-## 7. Demonstration scenario
+## 7. Traffic generation and demonstration scenario
 
-Traffic generators: `iperf`/`iperf3` (TCP bulk, UDP constant-bitrate "VoIP"), `ping`, `curl` against an HTTP server on `srv`, `hping3` if needed.
+### 7.1 Traffic generator
 
-1. **Steady state.** Start a UDP constant-bitrate stream (latency-sensitive) and a bulk TCP transfer. Show that the UDP stream is placed on the low-latency uplink B and the TCP transfer on the high-bandwidth uplink A, and that the loaded uplink is measured more often than the quiet one.
-2. **Degradation.** Inject delay and loss on uplink B (`degrade B delay=80ms loss=3`). The probing interval of B drops to 0.2 s as soon as the first probe arrives late or is lost. Within a few seconds the UDP stream migrates to A; the bulk transfer stays on A because bandwidth is still available. Show the jitter/loss report of the UDP stream before and after.
-3. **Failure.** Bring uplink A down (`fail A`). All flows fail over to B; the bulk transfer slows down but continues. Bring A back up (`recover A`) and show the flows being rebalanced.
-4. **Control run.** Repeat scenario 2 with the decision logic disabled (static assignment) to show the difference.
+Traffic is generated on the LAN hosts and sent to `srv`. What is sent, by whom and when is written down in a **scenario file**, together with what happens to the uplinks in the meantime; [`traffic/scenario.py`](traffic/scenario.py) plays it on the running topology and writes the results as CSV.
+
+```
+sudo python3 topology/topo.py --static --scenario traffic/scenarios/mixed.json    # static rules, no controller
+sudo python3 topology/topo.py --scenario traffic/scenarios/mixed.json             # with the controller
+python3 traffic/plot.py results/mixed-20261206-194929                              # figure from the results
+```
+
+From the Mininet CLI of `topo.py`, `scenario traffic/scenarios/mixed.json` starts the same thing in the background, so `degrade`, `fail` and the other commands of Section 3.5 stay available while the traffic runs.
+
+A scenario with the same seed produces the same traffic every time. The run on static rules and the run with the controller therefore carry identical traffic and identical uplink events, and their results can be compared line by line: the static run is the reference the algorithm has to beat.
+
+**Flow types.** Every host can have its own rhythm: a flow has a `start` and a `stop`, can alternate `on` and `off` periods, and with `"random": true` the lengths of those periods are drawn from an exponential distribution.
+
+| Type | What it sends | Defaults | Destination port |
+|------|---------------|----------|------------------|
+| `voice` | UDP at a constant rate, small packets | 50 packets/s of 172 bytes (a G.711 call, about 80 kb/s on the wire) | 16384 + n |
+| `video` | UDP at a constant rate, large packets | 2 Mb/s in 1200-byte packets (`rate_kbps`, `size`) | 20000 + n |
+| `bulk` | TCP as fast as the path allows (`iperf3`), optionally capped (`rate_mbps`) | — | 5201 + n |
+| `web` | TCP transfers of a fixed size separated by a think time (`iperf3`) | 500 kB every 5 s (`bytes`, `interval`) | 8001 + n |
+
+`n` counts the flows of a type within a scenario, so the port range tells the traffic class; the controller can classify generated traffic by it.
+
+**Uplink events** are the commands of Section 3.5 with a time: `{"at": 30, "do": "degrade", "uplink": "B", "delay": "80ms", "loss": 3}`, and likewise `restore`, `fail`, `recover`. When the scenario ends, the uplinks it touched are put back to their defaults.
+
+**How the numbers are obtained.**
+
+- *UDP flows* are sent and received by [`traffic/udpflow.py`](traffic/udpflow.py). Every packet carries a sequence number and its send time, and both ends log every packet. Loss, one-way delay, jitter and reordering are computed from the two logs, in total and per second. Sender and receiver are namespaces of one kernel and read the same clock, so one-way delay needs no clock synchronisation; that is true in Mininet only, not between real machines. Jitter is the mean absolute difference between the delays of consecutive packets.
+- *TCP flows* are `iperf3` runs; throughput, retransmissions and, for `web`, the completion time of every transfer are taken from its reports.
+- *Uplink load* is read every second from the byte counters of the switch interfaces, in both directions. It is the ground truth for the utilisation the controller computes from port statistics (Section 4).
+
+| File in `results/<scenario>-<time>/` | Content |
+|------|---------|
+| `flows.csv` | one line per flow: packets sent and lost, delay (mean, median, 95th and 99th percentile, maximum), jitter, throughput, retransmissions |
+| `timeline.csv` | the same per flow and second |
+| `transfers.csv` | one line per `web` transfer with its completion time |
+| `uplinks.csv` | load of every uplink in both directions, per second |
+| `events.csv` | what was done to the uplinks and when |
+| `run.json` | mode (static or controller), uplink parameters, the scenario with all defaults filled in |
+| `raw/` | per-packet logs and `iperf3` reports |
+
+`results/` is not kept in the repository.
+
+**Scenarios provided** in [`traffic/scenarios/`](traffic/scenarios/):
+
+| Scenario | Length | Purpose |
+|----------|--------|---------|
+| `smoke.json` | 20 s | quick check of the generator: one flow of every type, one degradation |
+| `calibration.json` | 30 s | `--static` only: the same two flows pinned to A, then B, then C, to compare measured delay with the configured one |
+| `load-steps.json` | 90 s | constant-rate flows that start and stop one after another: offered load of 2, 6, 12 and 18 Mb/s, measured on uplink A as 10, 31, 62 and 93 % of its rate, so utilisation crosses `WarnTh` and `CongTh` on the way up and on the way down |
+| `mixed.json` | 120 s | the reference scenario: voice from `h1`, video with pauses from `h2`, bulk transfers at random times from `h3`, short transfers at random times and one long transfer from `h4`, while B and A degrade and A fails |
+
+**Check of the generator** (`calibration.json`, WSL2): measured one-way delay 10.2 ms over A, 2.2 ms over B and 30.2 ms over C against the configured 10, 2 and 30 ms; jitter below 0.05 ms on A and B and 3.3 ms on C, where a uniform ±5 ms predicts 3.3 ms; no packet lost, including the two moments at which the flows change uplink.
+
+**The reference scenario on static rules.** All traffic stays on uplink A, whatever happens:
+
+![mixed scenario on static rules](docs/scenario-mixed-static.png)
+
+- while a bulk transfer fills A (seconds 10–24 and 60–70), the voice and video packets wait in the same queue and their delay rises from 10 ms to between 35 and 80 ms, although B is idle;
+- the degradation of B (30–50 s) goes unnoticed, and the degradation of A (70–85 s) hits every flow: 100 ms of delay, 5 % loss, TCP throughput collapses;
+- when A fails (95–110 s) everything is lost for 15 seconds while two uplinks are up and unused.
+
+Each of the three is a case the controller is meant to handle; the same scenario run with the controller will be shown next to this figure.
+
+Things to know:
+
+- `iperf3` works in whole seconds, so `on` periods of `bulk` flows are rounded to seconds. Its per-second figures are those of the sender, which run ahead of the link for the first second of a transfer; the totals of a `bulk` flow in `flows.csv` are those of the receiver.
+- `iperf3` sends whole blocks, so a `web` transfer is somewhat larger than asked for (219 kB for 200 kB); `transfers.csv` has the actual size. Its rate there is size over completion time.
+- A transfer that `iperf3` could not complete, for example because its uplink was down, is counted as failed (`transfers_failed` in `flows.csv`, `ok` in `transfers.csv`).
+- Times in `timeline.csv` of TCP flows do not include connection set-up (a few round trips).
+- Bringing an uplink back up (`recover`) takes about half a second before packets flow again; packets sent in that window are lost or delivered late.
+
+### 7.2 Demonstration scenario
+
+Traffic comes from the generator of Section 7.1; `ping` and `iperf3` remain available from the Mininet CLI for ad-hoc checks.
+
+1. **Steady state.** Start a UDP constant-rate stream (latency-sensitive) and a bulk TCP transfer. Show that the UDP stream is placed on the low-latency uplink B and the TCP transfer on the high-bandwidth uplink A, and that the loaded uplink is measured more often than the quiet ones.
+2. **Degradation.** Inject delay and loss on uplink B (`degrade B delay=80ms loss=3`). The probing interval of B drops to 0.2 s as soon as the first probe arrives late or is lost. Within a few seconds the UDP stream migrates to A; the bulk transfer stays on A because bandwidth is still available. Show the loss, delay and jitter of the UDP stream before and after.
+3. **Failure.** Bring uplink A down (`fail A`). Its flows move to the remaining uplinks; the bulk transfer slows down but continues. Then bring B down as well: everything runs over C, the last uplink. Bring both back up and show the flows being rebalanced.
+4. **Control run.** Repeat the scenario on static rules (`--static --scenario`), with identical traffic and events, to show the difference.
 
 Each step is visible both in terminals and on the dashboard.
 
@@ -302,7 +389,6 @@ Each step is visible both in terminals and on the dashboard.
 
 - Elephant-flow detection from flow statistics and pinning of elephants to the high-bandwidth uplink regardless of class [18].
 - Real application traffic: with the Internet gateway of Section 3.6, a real application, for example a video call, runs over the emulated uplinks instead of generated traffic.
-- A third uplink to show that the weights generalise beyond two links.
 - Per-class bandwidth guarantees using OpenFlow meters.
 
 ## 9. Milestones
@@ -313,7 +399,7 @@ Aligned with the course schedule:
 |-------------------------------------------|------------------------------------------------------|
 | Topic and literature, Git repository      | this README, literature list with the role of each paper (Sections 13–14) |
 | Topology                                  | Mininet script with runtime link manipulation and a bring-up check (`topology/topo.py`) |
-| Applications / traffic generators         | generator scripts, demonstration script              |
+| Applications / traffic generators         | scenario-driven traffic generator with per-flow results (`traffic/`, Section 7.1); demonstration script — planned |
 | Algorithm                                 | controller application, configuration, dashboard     |
 | Presentation (21.01.2027)                 | live demo, technical documentation, slides           |
 
@@ -323,10 +409,11 @@ Aligned with the course schedule:
 .
 ├── controller/        # Ryu/OS-Ken application (main app, probing, stats, decision, dashboard) — planned
 ├── topology/          # topo.py: Mininet topology, static bring-up rules, bring-up check; draw_topology.py: regenerates the figure
-├── traffic/           # traffic generator scripts — planned
+├── traffic/           # scenario.py: plays a scenario and writes results; udpflow.py: UDP flow with per-packet logs; plot.py: figure from results; scenarios/: scenario files
+├── results/           # output of scenario runs — not in the repository
 ├── dashboard/         # static HTML/JS for the live view — planned
 ├── config/            # thresholds, weights, link parameters — planned
-├── docs/              # figures (topology, measurement sequence) and draw_measurement.py, technical documentation, measurements, screenshots
+├── docs/              # figures (topology, measurement sequence, scenario results) and draw_measurement.py, technical documentation, measurements, screenshots
 └── README.md
 ```
 
@@ -336,9 +423,10 @@ Aligned with the course schedule:
 - Mininet 2.3.x, Open vSwitch 2.17+ (`sudo apt install mininet openvswitch-switch`)
 - Python 3.10 and OS-Ken 3.1.x in a virtual environment: `pip install "os-ken<4"`. OS-Ken 5.0.0, the newest release, no longer ships the `osken-manager` launcher; 3.1.1 does. Alternative: Ryu 4.34 on Python 3.8/3.9.
 - `iperf3`, `iproute2` (`tc`), `hping3`
+- `matplotlib` for the figures (`traffic/plot.py`, `topology/draw_topology.py`, `docs/draw_measurement.py`); they can be drawn on any machine
 - for `--internet`: `iptables` and Internet access on the machine
 
-Verified on Ubuntu 22.04.5 under WSL2 (kernel 6.6) with Mininet 2.3.0, Open vSwitch 2.17.12 and iperf3 3.9: the bring-up check passes, and both switches connect to `osken-manager` from OS-Ken 3.1.1.
+Verified on Ubuntu 22.04.5 under WSL2 (kernel 6.6) with Mininet 2.3.0, Open vSwitch 2.17.12 and iperf3 3.9: the bring-up check and the scenarios of Section 7.1 pass on static rules. Both switches connected to `osken-manager` from OS-Ken 3.1.1 when the topology had two uplinks; this has not been repeated since the third uplink was added.
 
 ## 12. Team
 
@@ -358,7 +446,7 @@ The paper proposes a controller mechanism built from a Measurement Component, wh
 
 *We take:* (1) the split into measurement and selection; (2) the uplink weight as a function of measured utilisation, with the discrete and linear variants implemented and selectable so that they can be compared, as the paper does; (3) recalculation triggered by threshold crossing instead of by every sample, with the same starting thresholds; (4) flow stability — a recalculation affects new flows only.
 
-*We differ:* our network has one edge switch and two parallel uplinks, so path computation reduces to choosing an uplink, and the MPLS-based aggregation with two flow tables, which reduces state in core switches, is not needed. The paper does not consider QoS constraints and names them as a possible direction; we add measured delay and loss to the weight and make the coefficients depend on the traffic class, as our own extension of the mechanism. We also move existing flows when their uplink fails or violates a hard limit — a case outside the scope of the paper, which targets congestion.
+*We differ:* our network has one edge switch and three parallel uplinks, so path computation reduces to choosing an uplink, and the MPLS-based aggregation with two flow tables, which reduces state in core switches, is not needed. The paper does not consider QoS constraints and names them as a possible direction; we add measured delay and loss to the weight and make the coefficients depend on the traffic class, as our own extension of the mechanism. We also move existing flows when their uplink fails or violates a hard limit — a case outside the scope of the paper, which targets congestion.
 
 **[6] van Adrichem, Doerr, Kuipers (2014), OpenNetMon — monitoring inside the controller.**
 OpenNetMon is a module for the POX controller that monitors throughput, packet loss and delay per flow. Throughput is computed from flow statistics polled at the last switch of each path, at an adaptive rate: faster when new flows arrive or flow statistics change, slower when they are stable. Packet loss is the difference between the packet counters of the first and the last switch of a path. Delay is measured with probe packets injected at the first switch and returned to the controller by the last one; the controller-to-switch delay, measured with packets that a switch returns immediately, is subtracted. Probes are small frames (72 bytes) sent at a rate proportional to the traffic on the path. In the evaluation, probes carried over the OpenFlow control channel gave inaccurate delays (4.91 ms on average with a 95 % confidence interval of 11.0 ms on a 7 ms path), while probes carried over the data plane through a separate VLAN were accurate (7.16 ± 0.10 ms).
@@ -367,7 +455,7 @@ OpenNetMon is a module for the POX controller that monitors throughput, packet l
 
 *We differ:*
 
-- we monitor two fixed uplinks instead of every flow path, so the cost depends on the number of links, not on the number of flows;
+- we monitor three fixed uplinks instead of every flow path, so the cost depends on the number of links, not on the number of flows;
 - [6] scales its probe rate with the throughput on a path; here, as in [19], the rate follows utilisation relative to capacity, because that is what fills the queue — 4 Mb/s is critical for uplink B and calm for uplink A;
 - besides load, the rate reacts to the probes themselves — a lost probe, a delay jump, high jitter — so it also rises when quality degrades at constant throughput;
 - the rate goes up on the first suspicious sample, comes down only after a hold time, and is capped by a probe budget.
@@ -386,7 +474,7 @@ Earlier work co-authored by a member of this team, presented at ONOS Build 2016 
 - **[7] Chowdhury et al. (2014), PayLess.** Analyses the trade-off between monitoring accuracy, timeliness and overhead of statistics polling and proposes an adaptive polling algorithm. It is the basis for keeping `T_stats` in seconds rather than milliseconds and, together with [6], for the adaptive measurement interval of Section 4.
 - **[16] Sharma et al. (2013).** Compares controller-driven restoration with pre-installed protection in OpenFlow networks; restoration time grows with the number of flows to be re-installed. This is why failover moves latency-sensitive flows first, why the failover time is measured and reported in the documentation, and why fast-failover groups are a known improvement.
 - **[17] RFC 2439.** Route flap damping: an unstable route is suppressed until it has been stable for some time. The same idea is behind the hysteresis margin and the `M` consecutive good probe intervals required before a recovered uplink is used again.
-- **[14] RFC 4116.** Describes IPv4 multihoming practices and their limitations; it is the argument for keeping both uplinks in one address space without NAT, so that sessions survive a change of uplink.
+- **[14] RFC 4116.** Describes IPv4 multihoming practices and their limitations; it is the argument for keeping all uplinks in one address space without NAT, so that sessions survive a change of uplink.
 
 ### Background
 
@@ -421,7 +509,7 @@ Earlier work co-authored by a member of this team, presented at ONOS Build 2016 
 14. J. Abley, K. Lindqvist, E. Davies, B. Black, V. Gill, "IPv4 Multihoming Practices and Limitations," RFC 4116, IETF, July 2005. https://www.rfc-editor.org/rfc/rfc4116
 15. S. Jain et al., "B4: Experience with a Globally-Deployed Software Defined WAN," *Proc. ACM SIGCOMM*, Hong Kong, 2013.
 
-### Resilience and failover (Section 7, step 3)
+### Resilience and failover (Section 7.2, step 3)
 
 16. S. Sharma, D. Staessens, D. Colle, M. Pickavet, P. Demeester, "OpenFlow: Meeting Carrier-Grade Recovery Requirements," *Computer Communications*, vol. 36, no. 6, pp. 656–665, 2013.
 17. C. Villamizar, R. Chandra, R. Govindan, "BGP Route Flap Damping," RFC 2439, IETF, November 1998. https://www.rfc-editor.org/rfc/rfc2439

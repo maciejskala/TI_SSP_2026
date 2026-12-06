@@ -1,0 +1,15 @@
+{
+  "name": "calibration",
+  "description": "Check of the generator against the configured uplinks, for --static only: one voice and one video flow, pinned to uplink A, then B, then C for ten seconds each. The measured one-way delay should match the configured delay of each uplink (10, 2 and 30 ms), with no loss. With the controller the 'uplink' events are skipped.",
+  "duration": 30,
+  "seed": 1,
+  "flows": [
+    {"type": "voice", "src": "h1"},
+    {"type": "video", "src": "h2"}
+  ],
+  "events": [
+    {"at": 0, "do": "uplink", "uplink": "A"},
+    {"at": 10, "do": "uplink", "uplink": "B"},
+    {"at": 20, "do": "uplink", "uplink": "C"}
+  ]
+}
