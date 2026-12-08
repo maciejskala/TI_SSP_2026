@@ -159,7 +159,20 @@ def plot(folder):
 
     mode = run.get("mode") or "?"
     if mode == "static" and run.get("primary"):
-        mode = "static rules, all traffic on uplink %s" % run["primary"]
+        # Uplinks the static rules pointed at, in order: the one in use at the
+        # start, then every 'uplink' event of the scenario.
+        pinned = [run["primary"]]
+        for event in sorted(scenario.get("events", []), key=lambda e: e["at"]):
+            if event["do"] != "uplink":
+                continue
+            if event["at"] <= 0:
+                pinned = [event["uplink"]]
+            elif event["uplink"] != pinned[-1]:
+                pinned.append(event["uplink"])
+        if len(pinned) == 1:
+            mode = "static rules, all traffic on uplink %s" % pinned[0]
+        else:
+            mode = "static rules, traffic pinned to uplink " + ", then ".join(pinned)
     fig.suptitle("%s  —  %s" % (scenario["name"], mode), x=0.065, ha="left",
                  y=1 - 0.2 / fig.get_figheight(), va="top",
                  fontsize=12, fontweight="bold", color=INK)
