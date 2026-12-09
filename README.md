@@ -314,6 +314,8 @@ From the Mininet CLI of `topo.py`, `scenario traffic/scenarios/mixed.json` start
 
 A scenario with the same seed produces the same traffic every time. The run on static rules and the run with the controller therefore carry identical traffic and identical uplink events, and their results can be compared line by line: the static run is the reference the algorithm has to beat.
 
+**Guided demonstration.** [`traffic/demo.py`](traffic/demo.py) shows the generator one step at a time and waits for a key before each step: the topology figure, the bring-up check, a scenario file drawn as a timeline, the `calibration` scenario played live, its results with the measured delay next to the configured one, and the figure of the reference scenario. On Windows, double-click [`demo-generator.cmd`](demo-generator.cmd): Mininet runs in WSL, in the distribution that has it, and the figures are drawn by the Python of Windows. On Linux, run `python3 traffic/demo.py`.
+
 **Flow types.** Every host can have its own rhythm: a flow has a `start` and a `stop`, can alternate `on` and `off` periods, and with `"random": true` the lengths of those periods are drawn from an exponential distribution.
 
 | Type | What it sends | Defaults | Destination port |
@@ -409,11 +411,12 @@ Aligned with the course schedule:
 .
 ├── controller/        # Ryu/OS-Ken application (main app, probing, stats, decision, dashboard) — planned
 ├── topology/          # topo.py: Mininet topology, static bring-up rules, bring-up check; draw_topology.py: regenerates the figure
-├── traffic/           # scenario.py: plays a scenario and writes results; udpflow.py: UDP flow with per-packet logs; plot.py: figure from results; scenarios/: scenario files
+├── traffic/           # scenario.py: plays a scenario and writes results; udpflow.py: UDP flow with per-packet logs; plot.py: figure from results; demo.py: guided demonstration; scenarios/: scenario files
 ├── results/           # output of scenario runs — not in the repository
 ├── dashboard/         # static HTML/JS for the live view — planned
 ├── config/            # thresholds, weights, link parameters — planned
 ├── docs/              # figures (topology, measurement sequence, scenario results) and draw_measurement.py, technical documentation, measurements, screenshots
+├── demo-generator.cmd # Windows: starts traffic/demo.py by double-click
 └── README.md
 ```
 

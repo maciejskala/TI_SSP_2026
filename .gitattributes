@@ -4,3 +4,5 @@
 *.png binary
 *.pdf binary
 *.json text eol=lf
+# Batch files are run by cmd.exe, which wants CRLF.
+*.cmd text eol=crlf
